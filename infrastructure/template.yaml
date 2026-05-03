@@ -1,0 +1,137 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  MLB score prediction service. An hourly EventBridge schedule pulls
+  data from statsapi.mlb.com, runs the model, and caches results in S3.
+  An API Gateway endpoint serves the cached predictions to a Discord bot.
+
+Parameters:
+  StageName:
+    Type: String
+    Default: prod
+    Description: API Gateway stage name.
+  ApiKeyRequired:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Set to 'true' to require an x-api-key header on the public endpoint.
+
+Conditions:
+  RequireApiKey: !Equals [!Ref ApiKeyRequired, 'true']
+
+Globals:
+  Function:
+    Runtime: python3.11
+    MemorySize: 512
+    Timeout: 60
+    Architectures: [arm64]
+    Tracing: Active
+    LoggingConfig:
+      LogFormat: JSON
+    Environment:
+      Variables:
+        PREDICTIONS_BUCKET: !Ref PredictionsBucket
+        LOG_LEVEL: INFO
+
+Resources:
+  PredictionsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireDailyArchives
+            Status: Enabled
+            Prefix: predictions/
+            ExpirationInDays: 30
+
+  PredictionsApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref StageName
+      CorsConfiguration:
+        AllowMethods: [GET, OPTIONS]
+        AllowOrigins: ['*']
+        AllowHeaders: [content-type, x-api-key]
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: mlb-predictions-api
+      CodeUri: ../src/
+      Handler: mlb_model.handlers.api.handler
+      Description: Serves cached MLB predictions to the Discord bot.
+      MemorySize: 256
+      Timeout: 10
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref PredictionsBucket
+      Events:
+        GetLatest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PredictionsApi
+            Path: /predictions
+            Method: GET
+        GetByDate:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PredictionsApi
+            Path: /predictions/{date}
+            Method: GET
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PredictionsApi
+            Path: /health
+            Method: GET
+
+  SchedulerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: mlb-predictions-scheduler
+      CodeUri: ../src/
+      Handler: mlb_model.handlers.scheduler.handler
+      Description: Hourly job that fetches MLB data and writes predictions to S3.
+      MemorySize: 1024
+      Timeout: 300
+      Policies:
+        - S3WritePolicy:
+            BucketName: !Ref PredictionsBucket
+      Events:
+        # 8am-10pm Eastern, year-round. The two cron rules cover both EDT
+        # and EST windows — extra firings on DST boundaries are harmless
+        # because they just refresh S3 with the same payload.
+        DaytimeUtc:
+          Type: Schedule
+          Properties:
+            # 12:00-23:00 UTC -> covers 8am ET (EDT) through 7pm ET (EDT)
+            Schedule: cron(0 12-23 ? * * *)
+            Description: MLB predictor hourly daytime window (UTC)
+            Enabled: true
+        EveningUtc:
+          Type: Schedule
+          Properties:
+            # 00:00-03:00 UTC -> covers 8pm ET (EDT) through 10pm ET (EST)
+            Schedule: cron(0 0-3 ? * * *)
+            Description: MLB predictor hourly evening window (UTC)
+            Enabled: true
+
+Outputs:
+  ApiEndpoint:
+    Description: Base URL for the predictions API. Give this to the Discord bot.
+    Value: !Sub 'https://${PredictionsApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}'
+  PredictionsUrl:
+    Description: Full URL that returns today's predictions as JSON.
+    Value: !Sub 'https://${PredictionsApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}/predictions'
+  PredictionsBucketName:
+    Description: S3 bucket holding the predictions cache.
+    Value: !Ref PredictionsBucket
