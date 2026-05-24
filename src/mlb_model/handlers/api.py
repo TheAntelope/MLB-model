@@ -38,17 +38,26 @@ def _response(status: int, body: dict[str, Any]) -> dict[str, Any]:
 
 def _route(event: dict[str, Any]) -> tuple[str, str]:
     """Extract method and path from either REST or HTTP API events."""
+    request_context = event.get("requestContext", {})
     method = (
         event.get("httpMethod")
-        or event.get("requestContext", {}).get("http", {}).get("method")
+        or request_context.get("http", {}).get("method")
         or "GET"
     )
     path = (
         event.get("rawPath")
         or event.get("path")
-        or event.get("requestContext", {}).get("http", {}).get("path")
+        or request_context.get("http", {}).get("path")
         or "/"
     )
+    # HTTP API named stages include the stage prefix in rawPath; strip it.
+    stage = request_context.get("stage")
+    if stage and stage != "$default":
+        prefix = f"/{stage}"
+        if path == prefix:
+            path = "/"
+        elif path.startswith(prefix + "/"):
+            path = path[len(prefix):]
     return method.upper(), path
 
 

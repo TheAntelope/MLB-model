@@ -111,9 +111,16 @@ def run_predictions(
         away_bat, away_pit = _fetch_team_context(client, m.away_team_id, season, team_cache)
         games.append(predict_game(m, home_bat, away_bat, home_pit, away_pit))
 
+    salami = round(sum(g.predicted_total for g in games), 1)
+
     return {
         "generated_at": datetime.now(tz=ZoneInfo("UTC")).isoformat(),
         "date": target.isoformat(),
         "count": len(games),
         "games": [g.to_dict() for g in games],
+        "salami": {
+            "predicted_total_runs": salami,
+            "label": "The Salami Prediction",
+            "description": "Predicted sum of total runs across all games on the slate.",
+        },
     }

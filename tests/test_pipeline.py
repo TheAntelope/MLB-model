@@ -93,3 +93,15 @@ def test_pipeline_attaches_pitcher_era():
     g = payload["games"][0]
     assert g["home"]["starter_era"] == 3.80
     assert g["away"]["starter_era"] == 3.80
+
+
+def test_pipeline_attaches_odds_to_each_game():
+    client = FakeClient()
+    payload = run_predictions(on_date=date(2026, 5, 3), client=client)
+    for g in payload["games"]:
+        odds = g["odds"]
+        assert {"moneyline", "run_line", "total"} <= set(odds.keys())
+        assert isinstance(odds["total"]["line"], float)
+        assert odds["total"]["line"] * 2 % 2 == 1  # half-run line
+        ml_probs = odds["moneyline"]["home"]["probability"] + odds["moneyline"]["away"]["probability"]
+        assert abs(ml_probs - 1.0) < 1e-3

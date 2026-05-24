@@ -91,5 +91,22 @@ def test_predict_game_returns_winner_and_total():
     away_pit = TeamPitchingStats(team_id=111, team_era=4.80, bullpen_era=4.90)
     pred = predict_game(m, home_bat, away_bat, home_pit, away_pit)
     assert pred.predicted_winner == "New York Yankees"
-    assert pred.predicted_total == round(pred.home.expected_runs + pred.away.expected_runs, 2)
+    assert pred.predicted_total == round(pred.home.expected_runs + pred.away.expected_runs, 1)
+    assert pred.home.predicted_runs == pred.home.expected_runs
+    assert pred.away.predicted_runs == pred.away.expected_runs
     assert 4.0 < pred.predicted_total < 16.0
+
+
+def test_predict_game_attaches_odds():
+    m = _matchup()
+    home_bat = TeamBattingStats(team_id=147, ops=0.760)
+    away_bat = TeamBattingStats(team_id=111, ops=0.700)
+    home_pit = TeamPitchingStats(team_id=147, team_era=3.50, bullpen_era=3.20)
+    away_pit = TeamPitchingStats(team_id=111, team_era=4.80, bullpen_era=4.90)
+    pred = predict_game(m, home_bat, away_bat, home_pit, away_pit)
+    payload = pred.to_dict()
+    assert "odds" in payload
+    assert {"moneyline", "run_line", "total"} <= set(payload["odds"].keys())
+    # Favorite (Yankees, home) should have a more negative ML price.
+    ml = payload["odds"]["moneyline"]
+    assert ml["home"]["american"] < ml["away"]["american"]

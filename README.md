@@ -22,6 +22,7 @@ A Discord bot calls the API to get the day's slate.
 src/mlb_model/
   mlb_api.py        # Public statsapi.mlb.com client
   predictor.py      # Score model (testable, no I/O)
+  odds.py           # Model-implied moneyline / run line / total
   pipeline.py       # Orchestration: fetch -> predict
   storage.py        # S3 cache (lazy boto3 import)
   handlers/api.py   # Lambda for API Gateway
@@ -91,11 +92,33 @@ Response shape:
       },
       "away": { "...": "..." },
       "predicted_total": 8.91,
-      "predicted_winner": "New York Yankees"
+      "predicted_winner": "New York Yankees",
+      "odds": {
+        "moneyline": {
+          "home": {"name": "New York Yankees", "probability": 0.5612, "american": -130},
+          "away": {"name": "Boston Red Sox",   "probability": 0.4388, "american":  130}
+        },
+        "run_line": {
+          "home": {"name": "New York Yankees -1.5", "probability": 0.3421, "american":  190},
+          "away": {"name": "Boston Red Sox +1.5",   "probability": 0.6579, "american": -190}
+        },
+        "total": {
+          "line": 8.5,
+          "over":  {"name": "Over 8.5",  "probability": 0.5421, "american": -120},
+          "under": {"name": "Under 8.5", "probability": 0.4579, "american":  120}
+        }
+      }
     }
   ]
 }
 ```
+
+The three markets are **model-implied fair odds**, not live sportsbook prices.
+We treat each team's predicted runs as the mean of a Poisson distribution and
+price the joint distribution: moneyline from `P(H > A)`, run line from
+`P(H ± 1.5 > A)`, and totals from `Pois(home_runs + away_runs)` against the
+nearest half-run line. American prices are vig-free — add a hold of your
+choice if you need book-style numbers.
 
 ## How the model works
 

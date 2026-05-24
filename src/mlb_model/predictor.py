@@ -23,6 +23,7 @@ import math
 from dataclasses import asdict, dataclass
 
 from .mlb_api import GameMatchup, TeamBattingStats, TeamPitchingStats, PitcherStats
+from .odds import GameOdds, build_odds
 
 # League-average reference values. These are stable enough year-to-year
 # that hard-coding is fine; revisit each spring if MLB run-scoring shifts.
@@ -42,6 +43,7 @@ class TeamPrediction:
     team_id: int
     team_name: str
     expected_runs: float
+    predicted_runs: float
     starter_era: float | None
     bullpen_era: float | None
     team_ops: float | None
@@ -56,12 +58,19 @@ class GamePrediction:
     away: TeamPrediction
     predicted_total: float
     predicted_winner: str
+    odds: GameOdds
 
     def to_dict(self) -> dict:
-        d = asdict(self)
-        d["home"] = asdict(self.home)
-        d["away"] = asdict(self.away)
-        return d
+        return {
+            "game_pk": self.game_pk,
+            "game_date": self.game_date,
+            "venue": self.venue,
+            "home": asdict(self.home),
+            "away": asdict(self.away),
+            "predicted_total": self.predicted_total,
+            "predicted_winner": self.predicted_winner,
+            "odds": self.odds.to_dict(),
+        }
 
 
 def _safe(value: float | None, default: float) -> float:
@@ -121,7 +130,7 @@ def predict_team_runs(
         base += HOME_FIELD_RUN_BONUS
     # Clamp to a sane MLB range to avoid silly predictions when inputs
     # are extreme outliers.
-    return round(max(0.5, min(base, 12.0)), 2)
+    return round(max(0.5, min(base, 12.0)), 1)
 
 
 def predict_game(
@@ -151,6 +160,7 @@ def predict_game(
         team_id=matchup.home_team_id,
         team_name=matchup.home_team_name,
         expected_runs=home_runs,
+        predicted_runs=home_runs,
         starter_era=(matchup.home_probable_pitcher.era if matchup.home_probable_pitcher else None),
         bullpen_era=home_bullpen,
         team_ops=(home_batting.ops if home_batting else None),
@@ -159,18 +169,26 @@ def predict_game(
         team_id=matchup.away_team_id,
         team_name=matchup.away_team_name,
         expected_runs=away_runs,
+        predicted_runs=away_runs,
         starter_era=(matchup.away_probable_pitcher.era if matchup.away_probable_pitcher else None),
         bullpen_era=away_bullpen,
         team_ops=(away_batting.ops if away_batting else None),
     )
 
     winner = matchup.home_team_name if home_runs >= away_runs else matchup.away_team_name
+    odds = build_odds(
+        home_team=matchup.home_team_name,
+        away_team=matchup.away_team_name,
+        home_runs=home_runs,
+        away_runs=away_runs,
+    )
     return GamePrediction(
         game_pk=matchup.game_pk,
         game_date=matchup.game_date,
         venue=matchup.venue,
         home=home_pred,
         away=away_pred,
-        predicted_total=round(home_runs + away_runs, 2),
+        predicted_total=round(home_runs + away_runs, 1),
         predicted_winner=winner,
+        odds=odds,
     )
